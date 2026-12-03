@@ -398,7 +398,27 @@ export async function registerDevice(
     .limit(1);
 
   if (existing.length > 0) {
-    return existing[0];
+    const room = existing[0];
+    // 已授权且未过期的设备若因空闲超时被自动置为 closed，电视重新开机注册时自动恢复为 active，
+    // 避免永久授权设备每次关机超过 30 分钟后重启又被要求重新授权。
+    const isStillValidAuth =
+      room.authorized === 1 &&
+      (room.authorizeType !== 'temporary' ||
+        !room.authorizeExpiresAt ||
+        room.authorizeExpiresAt.getTime() > Date.now());
+    if (isStillValidAuth && room.status === 'closed') {
+      const [reactivated] = await db
+        .update(rooms)
+        .set({
+          status: 'active',
+          closedAt: null,
+          lastActiveAt: new Date(),
+        })
+        .where(eq(rooms.id, room.id))
+        .returning();
+      return reactivated ?? room;
+    }
+    return room;
   }
 
   const code = await generateUniqueRoomCode();
