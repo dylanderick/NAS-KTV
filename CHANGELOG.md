@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/dylanderick/NAS-KTV/compare/v0.7.0...v0.7.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **backend:** 已授权设备空闲关闭后开机注册自动恢复激活，避免重启重复授权 ([78ec90b](https://github.com/dylanderick/NAS-KTV/commit/78ec90b3b9572ca2d292ef2ba8388fc19350dda2))
+* 修复人声分离全库状态计数为0的问题并固定每个设备的房间码与授权码 ([46b4d59](https://github.com/dylanderick/NAS-KTV/commit/46b4d59c74cc49c1e0092b0786669cfc1bb81c13))
+
 ## [0.7.0](https://github.com/dylanderick/NAS-KTV/compare/v0.6.0...v0.7.0) (2026-11-23)
 
 
