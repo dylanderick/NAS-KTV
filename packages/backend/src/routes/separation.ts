@@ -108,15 +108,25 @@ router.get(
           .select()
           .from(schema.separationTasks)
           .where(eq(schema.separationTasks.status, status))
-          .orderBy(desc(schema.separationTasks.createdAt))
+          .orderBy(desc(schema.separationTasks.createdAt), desc(schema.separationTasks.id))
           .limit(pageSize)
           .offset(offset)
           .all();
       } else {
+        // 全部列表优先展示处理中与待处理任务，再按创建时间倒序排列
         items = db
           .select()
           .from(schema.separationTasks)
-          .orderBy(desc(schema.separationTasks.createdAt))
+          .orderBy(
+            sql`CASE ${schema.separationTasks.status}
+              WHEN 'processing' THEN 0
+              WHEN 'pending' THEN 1
+              WHEN 'failed' THEN 2
+              ELSE 3
+            END`,
+            desc(schema.separationTasks.createdAt),
+            desc(schema.separationTasks.id),
+          )
           .limit(pageSize)
           .offset(offset)
           .all();
@@ -155,6 +165,29 @@ router.get(
 
       const total = totalResult?.count ?? 0;
 
+      // 统计全库各状态真实任务数（不受当前分页/筛选影响）
+      const statusRows = db
+        .select({
+          status: schema.separationTasks.status,
+          count: sql<number>`count(*)`,
+        })
+        .from(schema.separationTasks)
+        .groupBy(schema.separationTasks.status)
+        .all();
+
+      const stats = {
+        pending: 0,
+        processing: 0,
+        completed: 0,
+        failed: 0,
+      };
+      for (const row of statusRows) {
+        if (row.status === 'pending') stats.pending = Number(row.count) || 0;
+        else if (row.status === 'processing') stats.processing = Number(row.count) || 0;
+        else if (row.status === 'completed') stats.completed = Number(row.count) || 0;
+        else if (row.status === 'failed') stats.failed = Number(row.count) || 0;
+      }
+
       res.json({
         success: true,
         data: {
@@ -162,6 +195,7 @@ router.get(
           total,
           page,
           pageSize,
+          stats,
         },
       });
     } catch (error) {

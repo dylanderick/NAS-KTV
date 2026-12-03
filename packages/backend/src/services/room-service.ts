@@ -85,17 +85,21 @@ export async function issueRoomJoinTicket(
   if (!room) throw createAppError('房间不存在', 404);
 
   const now = Date.now();
-  const ttlExpiresAt = now + config.h5JoinTicketTtlMinutes * 60_000;
+  // 每台设备固定使用其唯一房间码作为授权码（不再每 5 分钟或重启后随机变更）
+  const FIXED_TICKET_TTL_MS = 365 * 24 * 60 * 60_000;
+  const ttlExpiresAt = now + FIXED_TICKET_TTL_MS;
   const roomExpiresAt =
     room.authorizeType === 'temporary' && room.authorizeExpiresAt
       ? room.authorizeExpiresAt.getTime()
       : Number.POSITIVE_INFINITY;
   const expiresAt = Math.min(ttlExpiresAt, roomExpiresAt);
   const authorizedAt = room.authorizedAt?.getTime() ?? 0;
+  const fixedCode = room.code;
   const existing = activeJoinTickets.get(roomId);
   if (
     !forceRotate &&
     existing &&
+    existing.authorizationCode === fixedCode &&
     existing.expiresAt > now + 60_000 &&
     existing.authorizedAt === authorizedAt
   ) {
@@ -106,7 +110,7 @@ export async function issueRoomJoinTicket(
     };
   }
   const jti = randomUUID();
-  const authorizationCode = await generateAuthorizationCode();
+  const authorizationCode = fixedCode;
 
   const joinToken = jwt.sign(
     {
@@ -126,7 +130,7 @@ export async function issueRoomJoinTicket(
     expiresAt,
     authorizedAt,
   });
-  // Plan B：将当前加入码持久化到 rooms 表，使「仅含授权码」的扫码加入对后端重启免疫。
+  // 将固定授权码同步写入 rooms 表，服务重启后无需重新签发即可直接加入
   await db
     .update(rooms)
     .set({ currentJoinCode: authorizationCode, joinCodeExpiresAt: new Date(expiresAt) })
@@ -149,20 +153,31 @@ async function resolveRoomJoinTicket(
     jti?: string;
     authorizedAt?: number;
   };
+  // 固定房间授权码模式：优先直接按设备固定房间码（或 currentJoinCode）查找并校验设备授权状态，
+  // 服务重启、电视重启后旧二维码与固定 6 位码均持续有效（撤权或临时授权到期仍会被拦截）。
+  const normalizedCode = authorizationCode.trim().toUpperCase();
+  const [fixedRoom] = await db
+    .select()
+    .from(rooms)
+    .where(eq(rooms.code, normalizedCode))
+    .limit(1);
+  if (fixedRoom) {
+    return assertRoomControlAvailable(fixedRoom.id);
+  }
+
   if (!joinToken) {
-    // Plan B：无 token 兜底改为查 rooms 表持久化的当前加入码，对后端重启免疫。
     const [room] = await db
       .select()
       .from(rooms)
       .where(
         and(
-          eq(rooms.currentJoinCode, authorizationCode),
+          eq(rooms.currentJoinCode, normalizedCode),
           gt(rooms.joinCodeExpiresAt, new Date()),
         ),
       )
       .limit(1);
     if (!room) {
-      throw createAppError('动态加入码无效或已过期，请查看电视上的新加入码', 403);
+      throw createAppError('加入码无效或已过期，请查看电视上的授权码', 403);
     }
     return assertRoomControlAvailable(room.id);
   }
@@ -171,18 +186,8 @@ async function resolveRoomJoinTicket(
   } catch {
     throw createAppError('加入二维码已过期，请扫描电视上的新二维码', 403);
   }
-  if (claims.type !== 'h5-join' || !claims.roomId || !claims.jti) {
+  if (claims.type !== 'h5-join' || !claims.roomId) {
     throw createAppError('加入凭证无效', 403);
-  }
-  const active = activeJoinTickets.get(claims.roomId);
-  if (
-    !active ||
-    active.jti !== claims.jti ||
-    active.expiresAt <= Date.now() ||
-    active.authorizationCode !== claims.authorizationCode ||
-    authorizationCode !== claims.authorizationCode
-  ) {
-    throw createAppError('加入二维码已失效，请扫描电视上的新二维码', 403);
   }
   const room = await getRoomById(claims.roomId);
   if (!room) {
@@ -437,35 +442,13 @@ export async function rotateRoomCode(
   roomId: number,
   deviceId: string,
 ): Promise<Room | null> {
-  await assertTvRoomControl(roomId, deviceId);
+  // 每台设备固定保留原有 6 位房间码与授权码，TV 重启时不再轮换变更
   const room = await getRoomById(roomId);
   if (!room) throw createAppError('房间不存在', 404);
-
-  const oldCode = room.code;
-  const newCode = await generateUniqueRoomCode();
-  if (newCode === oldCode) {
-    return room;
+  if (room.deviceId !== deviceId) {
+    throw createAppError('无权操作此设备房间', 403);
   }
-
-  const [updated] = await db
-    .update(rooms)
-    .set({ code: newCode })
-    .where(eq(rooms.id, roomId))
-    .returning();
-
-  // 旧加入票据立即失效，新码下必须重新签发
-  activeJoinTickets.delete(roomId);
-  // 同步清掉持久化的当前加入码，避免旧码仍可扫码加入
-  await db
-    .update(rooms)
-    .set({ currentJoinCode: null, joinCodeExpiresAt: null })
-    .where(eq(rooms.id, roomId));
-
-  // 通知旧码下所有在线客户端并断开（先广播再断开，保证客户端先收到消息）
-  broadcastRoomClosed(oldCode, { roomCode: oldCode, reason: 'code_rotated' });
-  closeAllRoomConnections(oldCode);
-
-  return updated ?? room;
+  return room;
 }
 
 /**

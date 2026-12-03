@@ -16,9 +16,31 @@ export const separationApi = {
     client
       .post<ApiResponse<{ taskId: number; songId: number }>>(`/songs/${data.songId}/separate`, { model: data.model })
       .then((res) => res.data.data),
-  getTasks: (params?: SeparationTaskListParams): Promise<PaginatedResponse<SeparationTask>> =>
+  getTasks: (
+    params?: SeparationTaskListParams,
+  ): Promise<
+    PaginatedResponse<SeparationTask> & {
+      stats?: {
+        pending: number;
+        processing: number;
+        completed: number;
+        failed: number;
+      };
+    }
+  > =>
     client
-      .get<ApiResponse<PaginatedResponse<SeparationTask>>>('/separation/tasks', {
+      .get<
+        ApiResponse<
+          PaginatedResponse<SeparationTask> & {
+            stats?: {
+              pending: number;
+              processing: number;
+              completed: number;
+              failed: number;
+            };
+          }
+        >
+      >('/separation/tasks', {
         params,
       })
       .then((res) => res.data.data),

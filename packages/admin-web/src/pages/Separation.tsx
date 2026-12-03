@@ -104,6 +104,12 @@ export default function Separation() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
+  const [stats, setStats] = useState({
+    pending: 0,
+    processing: 0,
+    completed: 0,
+    failed: 0,
+  });
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [preview, setPreview] = useState<{ songId: number; songTitle?: string } | null>(null);
@@ -123,7 +129,7 @@ export default function Separation() {
 
   const { showToast, ToastContainer } = useToast();
 
-  const hasProcessing = tasks.some(t => t.status === 'processing');
+  const hasProcessing = stats.processing > 0 || stats.pending > 0 || tasks.some(t => t.status === 'processing');
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const songTotalPages = Math.max(1, Math.ceil(songTotal / 10));
 
@@ -138,6 +144,15 @@ export default function Separation() {
       const res = await separationApi.getTasks(params);
       setTasks(res.items ?? []);
       setTotal(res.total ?? 0);
+      if (res.stats) {
+        setStats(res.stats);
+      } else {
+        const fallback = { pending: 0, processing: 0, completed: 0, failed: 0 };
+        for (const t of res.items ?? []) {
+          if (isKnownStatus(t.status)) fallback[t.status] += 1;
+        }
+        setStats(fallback);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '加载任务列表失败';
       showToast('error', msg);
@@ -222,10 +237,7 @@ export default function Separation() {
     return () => { ws?.close(); };
   }, []);
 
-  const stats = { pending: 0, processing: 0, completed: 0, failed: 0 };
-  for (const t of tasks) {
-    if (isKnownStatus(t.status)) stats[t.status] += 1;
-  }
+
 
   const refreshTaskRow = useCallback((updated: SeparationTask) => {
     setTasks(prev => prev.map(t => (t.id === updated.id ? { ...t, ...updated } : t)));
@@ -529,6 +541,11 @@ export default function Separation() {
                   ].join(' ')}
                 >
                   {tab.label}
+                  <span className="ml-1.5 opacity-70 text-xs font-mono">
+                    {tab.value === 'all'
+                      ? stats.pending + stats.processing + stats.completed + stats.failed
+                      : stats[tab.value as TaskStatus]}
+                  </span>
                 </button>
               );
             })}

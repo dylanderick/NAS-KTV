@@ -4,8 +4,6 @@ import { router } from './router';
 import { useRoomStore } from './stores/room';
 import {
   getDeviceId,
-  clearDeviceId,
-  getStoredRoomCode,
   setStoredRoomCode,
 } from './lib/device';
 import { roomsApi } from './api/rooms';
@@ -29,11 +27,6 @@ function App() {
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   // 重试触发器：点击重试时 +1，触发 useEffect 重新执行
   const [retryKey, setRetryKey] = useState(0);
-
-  // 授权码轮换标记（sessionStorage）：页面刷新（F5/reload）时保留，WebView
-  // 进程重启时清空——借此区分「刷新」与「启动」：只有 App 启动才轮换授权码，
-  // 刷新页面不换码，避免正在使用的手机全部掉线。
-  const ROTATE_FLAG_KEY = 'nasktv-code-rotated';
 
   // 监听房间 WebSocket 消息，同步队列/当前项到 store
   useRoomSync();
@@ -92,42 +85,18 @@ function App() {
 
         if (cancelled) return;
 
-        // 1. 验证本地缓存的 roomCode 是否仍存在（处理设备被管理员删除的情况）
-        const storedCode = getStoredRoomCode();
-        console.log('[bootstrap] storedCode:', storedCode);
-        if (storedCode) {
-          try {
-            await roomsApi.getRoom(storedCode);
-          } catch (e: any) {
-            if (e?.response?.status === 404) {
-              await clearDeviceId();
-            }
-          }
-        }
-
-        if (cancelled) return;
-
-        // 2. 注册设备
+        // 1. 直接通过持久化 deviceId 向后端注册/找回已有设备（保持固定房间码与授权状态，
+        // 避免缓存码变动导致 404 误清 deviceId 而重复要求授权）
         console.log('[bootstrap] getting deviceId...');
         const deviceId = await getDeviceId();
         console.log('[bootstrap] deviceId:', deviceId);
         console.log('[bootstrap] registering device...');
-        let roomData = await roomsApi.registerDevice({
+        const roomData = await roomsApi.registerDevice({
           deviceId,
           name: 'Android TV',
           deviceInfo: navigator.userAgent,
         });
         console.log('[bootstrap] roomData:', roomData);
-
-        // 3. 授权码启动一次重新生成一次
-        if (!sessionStorage.getItem(ROTATE_FLAG_KEY)) {
-          try {
-            roomData = await roomsApi.rotateCode(roomData.id, deviceId);
-            sessionStorage.setItem(ROTATE_FLAG_KEY, '1');
-          } catch (e) {
-            console.warn('[bootstrap] Rotate room code failed:', e);
-          }
-        }
 
         // 4. 写入 store
         console.log('[bootstrap] setting room, code:', roomData.code);

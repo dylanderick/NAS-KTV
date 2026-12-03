@@ -68,6 +68,15 @@
   - 「歌曲管理」筛选栏中每个状态按钮（AI 解析、人声分离、视频转码、文件类型、歌词状态、文件命名）右侧均与语种/风格分类一致，实时展示该状态下的全库歌曲数量。
   - 新增 **「文件命名」** 筛选行（**全部 / 未规范命名 / 已规范命名 (歌手-标题)**），可一键筛选出全库所有尚未按 `歌手-标题.后缀` 命名的歌曲并配合批量重命名快速规范化曲库文件名。
 
+### 6. 修复人声分离状态计数与固定设备房间码/授权码
+
+- **修复人声分离页「待处理 / 处理中」计数为 0 的 Bug**：
+  - 后端 `GET /api/separation/tasks`（`packages/backend/src/routes/separation.ts`）通过数据库 `GROUP BY status` 返回全库各状态真实任务数 `stats`，并在「全部」视图中优先展示处理中与待处理任务。
+  - 前端 `packages/admin-web/src/pages/Separation.tsx` 改用后端全库 `stats` 渲染统计卡片与筛选 Tab 数量（不再只统计当前分页 20 条），彻底解决有待处理/处理中任务却显示 0 的问题。
+- **固定每个设备的房间码与授权码（重启不再变更、不再重复授权）**：
+  - 修改 `packages/backend/src/services/room-service.ts`：`rotateRoomCode` 不再随机更换 `rooms.code`，`issueRoomJoinTicket` 直接固定使用该设备的 6 位房间码作为加入授权码，`resolveRoomJoinTicket` 优先按设备固定房间码校验授权状态（撤销授权或临时授权过期仍正常拦截）。
+  - 修改 `packages/tv-app/src/App.tsx`：移除启动时轮换房间码及因旧码 404 误清本地 `deviceId` 的逻辑，确保电视重启后房间码、授权码与永久授权状态持续不变。
+
 ## 技术栈
 
 | 层级 | 技术选型 |
